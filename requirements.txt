@@ -1,0 +1,7 @@
+groq
+colorama
+pygame
+SpeechRecognition
+edge-tts
+psutil
+python-dotenv
