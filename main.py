@@ -162,7 +162,7 @@ def reply_logic(query):
     elif "weather" in query:
         return tools.weather_report()
     
-    elif "system status" in query or "diagnostic report" in query or "cpu usage" in query:
+    elif "system status" in query or "diagnostic report" in query or "cpu usage" in query or "system report" in query or "system information" in query:
         return tools.system_report()
 
     elif "battery status" in query or "battery level" in query or "power status" in query:
