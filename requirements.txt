@@ -5,3 +5,5 @@ SpeechRecognition
 edge-tts
 psutil
 python-dotenv
+psutil
+pyaudio

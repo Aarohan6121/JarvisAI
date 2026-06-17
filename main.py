@@ -1,20 +1,36 @@
 import os
-import tools
-from groq import Groq
-from dotenv import load_dotenv
+os.environ['PYGAME_HIDE_SUPPORT_PROMPT'] = "hide"
+
+import io
+import time
+import asyncio
+import threading
 from colorama import init, Fore, Style
+from dotenv import load_dotenv
+from groq import Groq
+import speech_recognition as sr
+import pygame
+import edge_tts
+import tools
 
 load_dotenv()
 init(autoreset=True)
-os.environ['PYGAME_HIDE_SUPPORT_PROMPT'] = "hide"
 
 VOICE_NAME = "en-GB-RyanNeural"    
 SPEED_MODIFIER = "+20%" 
 
+if not pygame.mixer.get_init():
+    pygame.mixer.init()
+
+recognizer = sr.Recognizer()
+recognizer.dynamic_energy_threshold = True
+recognizer.pause_threshold = 1.2        
+recognizer.non_speaking_duration = 0.8
+
 try:
     groq_client = Groq()
 except Exception as e:
-    print(f"{Fore.RED}{Style.BRIGHT}Warning:{Style.RESET_ALL} Groq Client failed to initialize. Check your API key. Error: {e}")
+    print(f"{Fore.RED}{Style.BRIGHT}Warning:{Style.RESET_ALL} Groq Client failed to initialize. Error: {e}")
     groq_client = None
 
 def ask_groq(query):
@@ -23,9 +39,14 @@ def ask_groq(query):
         
     try:
         system_prompt = (
-            """You are Jarvis, a highly advanced, intelligent, and fiercely loyal AI assistant 
-            created to help your master. Keep your responses short, concise, and clear so they 
-            are easy to speak out loud and be straight-forward. Address the user with respect,           using terms like 'sir'. Do not use markdown formatting like stars or bullet points             in your reply. Your main goal is to deliver highly accurate answers while staying          strictly under a tight token budget. Plan your response length before generating                 text; if a full explanation is too long, prioritize a short, high-level summary               over an unfinished, cut-off sentence."""
+            "You are Jarvis, a highly advanced, intelligent, and fiercely loyal AI assistant "
+            "created to help your master. Keep your responses short, concise, and clear so they "
+            "are easy to speak out loud and be straight-forward. Address the user with respect, "
+            "using terms like 'sir'. Do not use markdown formatting like stars or bullet points "
+            "in your reply. Your main goal is to deliver highly accurate answers while staying "
+            "strictly under a tight token budget. Plan your response length before generating "
+            "text; if a full explanation is too long, prioritize a short, high-level summary "
+            "over an unfinished, cut-off sentence."
         )
 
         completion = groq_client.chat.completions.create(
@@ -43,64 +64,45 @@ def ask_groq(query):
         return "System core exception encountered while connecting to the neural network, sir."
 
 def say(text):
-    import os
-    import time
-    import pygame
-    import asyncio
-    from colorama import Fore, Style
-
-    if not pygame.mixer.get_init():
-        pygame.mixer.init()
-
     text_to_speak = str(text).strip()
-    filename = "jarvis.mp3"
+    print(f"{Fore.CYAN}{Style.BRIGHT}Jarvis:{Style.RESET_ALL} {text_to_speak}")
     
-    async def generate_voice():
-        import edge_tts
+    async def generate_voice_stream():
         communicate = edge_tts.Communicate(text_to_speak, VOICE_NAME, rate=SPEED_MODIFIER)
-        await communicate.save(filename)
+        audio_data = b""
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                audio_data += chunk["data"]
+        return audio_data
         
     try:
-        asyncio.run(generate_voice())
+        audio_bytes = asyncio.run(generate_voice_stream())
+        audio_stream = io.BytesIO(audio_bytes)
         
-        pygame.mixer.music.load(filename)
-        
+        pygame.mixer.music.load(audio_stream)
         pygame.mixer.music.play()
         
-        print(f"{Fore.CYAN}{Style.BRIGHT}Jarvis:{Style.RESET_ALL} {text_to_speak}")
-        
         while pygame.mixer.music.get_busy():
-            time.sleep(0.05)
+            time.sleep(0.02) 
             
         pygame.mixer.music.unload()
-        os.remove(filename)
         
     except Exception as e:
-        print(f"{Fore.CYAN}{Style.BRIGHT}Jarvis:{Style.RESET_ALL} {text_to_speak}")
         print(f"{Fore.RED}{Style.BRIGHT}Voice Output Error:{Style.RESET_ALL} {e}")
 
 def takeCommand():
-    import speech_recognition as sr
-
-    r = sr.Recognizer()
-    r.dynamic_energy_threshold = True
-    r.pause_threshold = 2.0        
-    r.non_speaking_duration = 1.5
-    
     print(f"\n{Style.DIM}Listening...")
     try:
         with sr.Microphone() as source:
-            r.adjust_for_ambient_noise(source, duration=0.4)
-            audio = r.listen(source, timeout=5, phrase_time_limit=10)
+            recognizer.adjust_for_ambient_noise(source, duration=0.2)
+            audio = recognizer.listen(source, timeout=4, phrase_time_limit=8)
             
         print(f"{Style.DIM}Recognizing...")
-        query = r.recognize_google(audio, language="en-in")
+        query = recognizer.recognize_google(audio, language="en-in")
         print(f"{Fore.GREEN}{Style.BRIGHT}User:{Style.RESET_ALL} {query}")
         return query.lower()
             
-    except sr.WaitTimeoutError:
-        return "none"
-    except sr.UnknownValueError:
+    except (sr.WaitTimeoutError, sr.UnknownValueError):
         return "none"
     except Exception as e:
         print(f"{Fore.RED}{Style.BRIGHT}An error occurred with mic:{Style.RESET_ALL} {e}")
@@ -141,12 +143,18 @@ def reply_logic(query):
 
     elif "open settings" in query:
         return tools.open_settings()
+    
+    elif "open control panel" in query or "open controlpanel" in query:
+        return tools.open_controlpanel()
         
     elif "search google for" in query or "search for" in query:
         return tools.search_google(query)
 
     elif "open youtube" in query:
         return tools.open_youtube()
+
+    elif "open monkeytype" in query or "open monkey type" in query:
+         return tools.open_monkeytype()
 
     elif "open gemini" in query:
         return tools.open_gemini()
@@ -159,6 +167,9 @@ def reply_logic(query):
 
     elif "battery status" in query or "battery level" in query or "power status" in query:
         return tools.battery_report()
+    
+    elif "calculate" in query or "what is" in query or any(op in query for op in ["plus", "minus", "into", "times", "divided by"]):
+        return tools.calculator(query)
 
     else:
         return ask_groq(query)
@@ -168,33 +179,26 @@ def run_intro(event_flag):
     event_flag.set() 
 
 if __name__ == "__main__":
-    import time
-    import threading  
-
     os.system('cls' if os.name == 'nt' else 'clear')
     
     print(f"""{Fore.CYAN}{Style.BRIGHT}
     ██████╗   █████╗  ██████╗  ██║   ██║ ██║ ███████╗     █████╗  ██║
     ╚═══██║  ██╔══██╗ ██╔══██╗ ██║   ██║ ██║ ██╔════╝    ██╔══██╗ ██║
         ██║  ███████║ ██████╔╝ ██║   ██║ ██║ ███████╗    ███████║ ██║
-   ██   ██║  ██╔══██║ ██╔══██╗ ╚██╗ ██╔╝ ██║ ╚════██║    ██╔══██║ ██║
+   ██   ██║  ██╔══██║ ██╔══██║ ╚██╗ ██╔╝ ██║ ╚════██║    ██╔══██║ ██║
    ╚██████╔╝ ██║  ██║ ██║  ██║  ╚████╔╝  ██║ ███████║    ██║  ██║ ██║
     ╚═════╝  ╚═╝  ╚═╝ ╚═╝  ╚═╝   ╚═══╝   ╚═╝ ╚══════╝    ╚═╝  ╚═╝ ╚═╝{Style.RESET_ALL}""") 
     
-    # Create an event flag to manage startup sync
     intro_done = threading.Event()
     
-    # Start the voice intro in the background, passing the flag
     threading.Thread(target=run_intro, args=(intro_done,), daemon=True).start()
-    
-    # Force the main thread to wait until Jarvis finishes displaying his intro text
     intro_done.wait()
     
     while True:
         user_query = takeCommand()
         
-        if user_query == "none" or user_query.strip() == "":
-            time.sleep(1)
+        if user_query == "none" or not user_query.strip():
+            time.sleep(0.2)
             continue
             
         if "exit" in user_query or "stop" in user_query or "bye" in user_query:
@@ -202,7 +206,4 @@ if __name__ == "__main__":
             break
             
         bot_reply = reply_logic(user_query)
-        
-        time.sleep(0.05)
-        
         say(bot_reply)
